@@ -155,9 +155,14 @@ test('space at an empty prompt starts the game and is not typed', async ($, on) 
 
   // During the run f shoots; in a prompt already begun it types.
   expect((await key('', 'f')).text).toBe('')
-  expect((await key('fi', 'f')).text).toBe('fif')
   // A wrong key during the run is dropped, not typed: typed, it would take
   // the keyboard from the game.
   expect((await key('', 'h')).text).toBe('')
+  // Keys that arrive late and all at once are still the game's.
+  expect((await key('', '   jj f  jf ')).text).toBe('')
+  // A stray character already in the box is cleared, not typed after.
+  expect((await key('d', ' ')).text).toBe('')
+  // A paste is left alone.
+  expect((await key('', 'please refactor the parser module')).text).toBe('please refactor the parser module')
   await ui.unmount()
 })

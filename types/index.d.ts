@@ -26,6 +26,7 @@ declare module 'claude-code' {
       isShown: boolean
       isRunning: boolean
       overAt: number
+      aliveAt: number
       taps: Taps
       feed: Feed
       scene: string

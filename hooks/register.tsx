@@ -18,6 +18,13 @@ const isShown = atom({ plugin: 'vibe-run', key: 'isShown' } as const, false)
 const isRunning = atom({ plugin: 'vibe-run', key: 'isRunning' } as const, false)
 // When the last run ended, on the host's clock; 0 before any has.
 const overAt = atom({ plugin: 'vibe-run', key: 'overAt' } as const, 0)
+// When the running game last said it was alive, on the host's clock. A run
+// that stops saying so (its band hidden, its drawing lost) stops owning the
+// keyboard a few seconds later, so the prompt can never be locked out.
+const aliveAt = atom({ plugin: 'vibe-run', key: 'aliveAt' } as const, 0)
+// A prompt this short, during a run, is strays and not a draft.
+const STRAY_LENGTH = 16
+const ALIVE_FOR = 6000
 // Counts of presses: the game acts when it sees a count change. One value,
 // so a press costs one write and one read.
 const NO_TAPS: Taps = { jumps: 0, dives: 0, shots: 0 }
@@ -55,6 +62,21 @@ const clockOf = async ($: { clock: { now: () => Promise<number> } }): Promise<nu
   } catch {
     return 0
   }
+}
+
+// Whether a run is going right now: it has started, has not ended, and has
+// been heard from lately.
+const isRunningNow = async (
+  $: Parameters<typeof clockOf>[0] & Parameters<typeof read>[0],
+): Promise<boolean> => {
+  if (!(await read($, isRunning))) {
+    return false
+  }
+
+  const now = await clockOf($)
+  const heard = await read($, aliveAt)
+
+  return now === 0 || heard === 0 || now - heard < ALIVE_FOR
 }
 
 export const register: Register = on => {
@@ -158,7 +180,9 @@ export const register: Register = on => {
       await update($, isRunning, () => false)
     }
 
-    if (data?.type === 'start') {
+    if (data?.type === 'start' || data?.type === 'alive') {
+      const now = await clockOf($)
+      await update($, aliveAt, () => now)
       await update($, isRunning, () => true)
     }
 
@@ -194,8 +218,9 @@ export const register: Register = on => {
   on('prompt.edit', async ($, e, next) => {
     const typed = e.inputText.toLowerCase()
 
-    // A prompt already begun, a deletion, or a paste is never the game's.
-    if (e.text !== '' || typed === '' || typed.length > 8 || typed.includes(NEWLINE)) {
+    // A deletion or a cursor move, or a real draft already in the box, is
+    // never the game's.
+    if (typed === '' || e.text.length > STRAY_LENGTH) {
       return next(e)
     }
 
@@ -204,9 +229,14 @@ export const register: Register = on => {
     }
 
     const isGameKeys = /^[ jkfq]+$/.test(typed)
-    const consumed = { text: e.text, cursor: e.cursor }
 
-    if (!(await read($, isRunning))) {
+    if (!(await isRunningNow($))) {
+      if (e.text !== '' || typed.length > 8 || typed.includes(NEWLINE)) {
+        return next(e)
+      }
+
+      const consumed = { text: e.text, cursor: e.cursor }
+
       if (typed === 'q') {
         await update($, isShown, () => false)
 
@@ -231,13 +261,20 @@ export const register: Register = on => {
       return next(e)
     }
 
-    // During a run every key is the game's. A wrong key is dropped: typed
-    // into the prompt, it would take the keyboard away from the game.
-    if (typed === 'q') {
+    // During a run every key is the game's. While Claude is busy, keys can
+    // arrive late and many at once: such a burst is still the game's, however
+    // long, unless it reads as a paste.
+    const isPaste = typed.includes(NEWLINE) || (typed.length > 24 && !isGameKeys)
+
+    if (isPaste) {
+      return next(e)
+    }
+
+    if (typed.includes('q')) {
       await update($, isShown, () => false)
       await update($, isRunning, () => false)
 
-      return consumed
+      return { text: '', cursor: 0 }
     }
 
     const count = (key: string): number => typed.split(key).length - 1
@@ -253,7 +290,9 @@ export const register: Register = on => {
       }))
     }
 
-    return consumed
+    // The box is left empty: a stray character that slipped in earlier would
+    // otherwise take every later key away from the game.
+    return { text: '', cursor: 0 }
   })
 
   // The game is a wide band directly above the prompt.

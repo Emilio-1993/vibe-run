@@ -121,6 +121,7 @@ type Game = {
   shift: number
   // A run began: the hooks module is told, so the prompt's keys can play.
   hasStarted: boolean
+  saidAliveAt: number
 }
 
 type View = { frame: number }
@@ -153,6 +154,7 @@ const BOSS_SHOT_SPEED = 20
 // The highest row its bottom reaches: one jump still lines up a shot.
 const BOSS_TOP = 3
 const SLOW_MO = 0.6
+const ALIVE_EVERY_MS = 2000
 const MAX_STEP = 0.02
 // A frame slower than this, on average, and every other one is drawn.
 const SLOW_FRAME = 0.034
@@ -893,7 +895,12 @@ const step = (g: Game, surface: ClientSurface<View>): void => {
 
   if (g.hasStarted) {
     g.hasStarted = false
+    g.saidAliveAt = now
     surface.post({ type: 'start' })
+  } else if (g.phase === 'run' && now - g.saidAliveAt > ALIVE_EVERY_MS) {
+    // The hooks module gives the game the keyboard only while it hears this.
+    g.saidAliveAt = now
+    surface.post({ type: 'alive' })
   }
 
   g.frameTime = g.frameTime * 0.9 + left * 0.1
@@ -1312,6 +1319,7 @@ const VibeRun: ClientModule<GameProps, View> = (props, surface) => {
       sinceStep: 0,
       shift: 0,
       hasStarted: false,
+      saidAliveAt: 0,
     }
     g = made
     games.set(surface, made)
