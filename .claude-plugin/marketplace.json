@@ -1,0 +1,5 @@
+{
+  "name": "vibe-run",
+  "owner": { "name": "Emilio-1993" },
+  "plugins": [{ "name": "vibe-run", "source": "./" }]
+}

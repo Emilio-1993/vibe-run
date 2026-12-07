@@ -1,0 +1,8 @@
+{
+  "name": "vibe-run",
+  "version": "0.1.0",
+  "description": "An endless runner that plays above the prompt while Claude works, with the tools Claude runs showing up as obstacles",
+  "author": { "name": "Emilio-1993" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
