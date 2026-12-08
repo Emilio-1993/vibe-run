@@ -25,6 +25,11 @@ const aliveAt = atom({ plugin: 'vibe-run', key: 'aliveAt' } as const, 0)
 // A prompt this short, during a run, is strays and not a draft.
 const STRAY_LENGTH = 16
 const ALIVE_FOR = 6000
+// True while Claude is waiting on the person: a permission prompt or a
+// question is up. The game holds still until it is answered.
+const isPaused = atom({ plugin: 'vibe-run', key: 'isPaused' } as const, false)
+// The tools that are themselves a question to the person.
+const QUESTION_TOOLS: readonly string[] = ['AskUserQuestion', 'ExitPlanMode']
 // Counts of presses: the game acts when it sees a count change. One value,
 // so a press costs one write and one read.
 const NO_TAPS: Taps = { jumps: 0, dives: 0, shots: 0 }
@@ -134,7 +139,10 @@ export const register: Register = on => {
 
     await update($, isWorking, () => true)
 
-    if (!(await read($, isOff))) {
+    // Only a prompt the person typed opens the game. A turn Claude starts by
+    // itself, to carry on after a background task or a notification, has no
+    // text, and opening on it would pop the game up as the work finishes.
+    if (e.text.trim() !== '' && !(await read($, isOff))) {
       await update($, isShown, () => true)
     }
 
@@ -143,6 +151,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     await update($, isWorking, () => false)
+    await update($, isPaused, () => false)
 
     return next(e)
   })
@@ -150,9 +159,23 @@ export const register: Register = on => {
   // Every tool the main loop runs shows up in the game; one that fails
   // sends a bug storm. The call itself is passed on untouched.
   on('tool.call', async ($, e, next) => {
+    try {
+      // A question to the person: the game waits for the answer.
+      if (QUESTION_TOOLS.includes(String(e.tool)) && (await read($, isShown))) {
+        await update($, isPaused, () => true)
+      }
+    } catch {
+      // The game is not worth a tool call.
+    }
+
     const ran = await next(e)
 
     try {
+      // Answered, refused or finished: whatever was asked is settled.
+      if (await read($, isPaused)) {
+        await update($, isPaused, () => false)
+      }
+
       if (e.agentId === undefined && (await read($, isShown))) {
         const result = ran as { deny?: unknown; isError?: unknown }
         const isFeedFailed = result.deny === undefined && result.isError === true
@@ -164,6 +187,33 @@ export const register: Register = on => {
     }
 
     return ran
+  })
+
+  // A permission prompt is about to be shown: the game pauses. The request
+  // itself is passed on untouched; this only listens.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    try {
+      if (await read($, isShown)) {
+        await update($, isPaused, () => true)
+      }
+    } catch {
+      // The game is not worth a permission prompt.
+    }
+
+    return next(e)
+  })
+
+  // A tool starts to run once its call is allowed: the prompt was answered.
+  on('tool.run', async ($, e, next) => {
+    try {
+      if (!QUESTION_TOOLS.includes(String(e.tool)) && (await read($, isPaused))) {
+        await update($, isPaused, () => false)
+      }
+    } catch {
+      // The game is not worth a tool call.
+    }
+
+    return next(e)
   })
 
   on('ui.message', async ($, e, next) => {
@@ -225,6 +275,11 @@ export const register: Register = on => {
     }
 
     if (!(await read($, isShown))) {
+      return next(e)
+    }
+
+    // Paused for a question: the keyboard is the person's, to answer with.
+    if (await read($, isPaused)) {
       return next(e)
     }
 
@@ -302,12 +357,13 @@ export const register: Register = on => {
     }
 
     const { Box, Button, Client, Input, Text } = $.ui.resolve(e)
-    const [s, working, t, f, picture] = await Promise.all([
+    const [s, working, t, f, picture, paused] = await Promise.all([
       read($, scores),
       read($, isWorking),
       read($, taps),
       read($, feed),
       read($, scene),
+      read($, isPaused),
     ])
     // As tall as the band allows, with room for the keys field and the buttons;
     // a short terminal keeps the game and drops those rows.
@@ -315,7 +371,14 @@ export const register: Register = on => {
     const gameRows = airRows + FRAME_ROWS
     const hasKeys = e.props.maxRows >= gameRows + 1
     const hasButtons = e.props.maxRows >= gameRows + 2
-    const props: GameProps = { isWorking: working, best: s.best, airRows, ...t, ...f }
+    const props: GameProps = {
+      isWorking: working,
+      isPaused: paused,
+      best: s.best,
+      airRows,
+      ...t,
+      ...f,
+    }
 
     return (
       <Box flexDirection="column">

@@ -122,6 +122,9 @@ type Game = {
   // A run began: the hooks module is told, so the prompt's keys can play.
   hasStarted: boolean
   saidAliveAt: number
+  // Held still while Claude waits on the person, and for a beat after.
+  isPaused: boolean
+  readyAt: number
 }
 
 type View = { frame: number }
@@ -155,6 +158,8 @@ const BOSS_SHOT_SPEED = 20
 const BOSS_TOP = 3
 const SLOW_MO = 0.6
 const ALIVE_EVERY_MS = 2000
+// The beat between an answered prompt and the run moving again.
+const READY_MS = 1200
 const MAX_STEP = 0.02
 // A frame slower than this, on average, and every other one is drawn.
 const SLOW_FRAME = 0.034
@@ -903,6 +908,11 @@ const step = (g: Game, surface: ClientSurface<View>): void => {
     surface.post({ type: 'alive' })
   }
 
+  // Paused: nothing moves, and no time is owed when it picks up again.
+  if (g.phase === 'run' && (g.isPaused || now < g.readyAt)) {
+    return
+  }
+
   g.frameTime = g.frameTime * 0.9 + left * 0.1
 
   // Switching rates back and forth is itself a stutter, so the rate changes
@@ -1320,6 +1330,8 @@ const VibeRun: ClientModule<GameProps, View> = (props, surface) => {
       shift: 0,
       hasStarted: false,
       saidAliveAt: 0,
+      isPaused: false,
+      readyAt: 0,
     }
     g = made
     games.set(surface, made)
@@ -1330,6 +1342,10 @@ const VibeRun: ClientModule<GameProps, View> = (props, surface) => {
       if (key === 'q') {
         surface.post({ type: 'hide' })
 
+        return
+      }
+
+      if (made.phase === 'run' && (made.isPaused || Date.now() < made.readyAt)) {
         return
       }
 
@@ -1351,17 +1367,30 @@ const VibeRun: ClientModule<GameProps, View> = (props, surface) => {
     })
   }
 
+  // Claude is waiting on the person: the run holds still, and when the
+  // answer is given it waits a beat more, so nobody is dropped back in cold.
+  if (props.isPaused !== g.isPaused) {
+    if (!props.isPaused && g.phase === 'run') {
+      g.readyAt = Date.now() + READY_MS
+    }
+
+    g.isPaused = props.isPaused
+  }
+
+  const isHeld = g.phase === 'run' && (g.isPaused || Date.now() < g.readyAt)
+
   // The pane's keys field and buttons reach the game as changed counts.
-  // Presses that arrived together all count: none is dropped.
-  for (let n = Math.min(2, props.jumps - g.jumpsSeen); n > 0; n -= 1) {
+  // Presses that arrived together all count: none is dropped. None counts
+  // while the run is held.
+  for (let n = isHeld ? 0 : Math.min(2, props.jumps - g.jumpsSeen); n > 0; n -= 1) {
     jump(g)
   }
 
-  if (props.dives !== g.divesSeen) {
+  if (!isHeld && props.dives !== g.divesSeen) {
     dive(g)
   }
 
-  for (let n = Math.min(MAX_AMMO, props.shots - g.shotsSeen); n > 0; n -= 1) {
+  for (let n = isHeld ? 0 : Math.min(MAX_AMMO, props.shots - g.shotsSeen); n > 0; n -= 1) {
     shoot(g)
   }
 
@@ -1567,7 +1596,13 @@ const VibeRun: ClientModule<GameProps, View> = (props, surface) => {
   let messageTone: Tone = 'plain'
 
   // One short thing at a time; with nothing to say, the colour key shows.
-  if (g.phase === 'title') {
+  if (g.phase === 'run' && g.isPaused) {
+    message = 'PAUSED.   Claude needs you.   Answer it and the game picks up again.'
+    messageTone = 'warning'
+  } else if (isHeld) {
+    message = 'GET READY...'
+    messageTone = 'warning'
+  } else if (g.phase === 'title') {
     message = 'Press SPACE to start'
     messageTone = 'warning'
   } else if (g.phase === 'over') {

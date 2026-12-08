@@ -60,6 +60,8 @@ A boss turns up every third sprint. It floats, so jump to line up your shots, an
 
 While a run is going, every key belongs to the game, so nothing lands in your prompt by accident. To type a prompt, press Q or let the run end.
 
+When Claude needs you (a permission prompt or a question), the game pauses by itself. Answer it and the run picks up again after a moment.
+
 ## Commands
 
 | Command | Does |

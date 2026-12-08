@@ -19,6 +19,8 @@ test('a main turn shows the game above the prompt, a subagent turn does not', as
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
 
   await $.turn.start({ text: 'sub', turnId: 't0', agentId: 'a1' })
+  // Nor does a turn Claude starts by itself, which carries no typed text.
+  await $.turn.start({ text: '', turnId: 't00' })
   const hidden = await $.ui.mount(PANE)
   expect(await hidden.find({ key: 'keys' })).toBeUndefined()
   await hidden.unmount()
@@ -164,5 +166,27 @@ test('space at an empty prompt starts the game and is not typed', async ($, on) 
   expect((await key('d', ' ')).text).toBe('')
   // A paste is left alone.
   expect((await key('', 'please refactor the parser module')).text).toBe('please refactor the parser module')
+  await ui.unmount()
+})
+
+test('the game pauses while Claude waits on a permission prompt', async ($, on) => {
+  on('classic.PermissionRequest', () => ({}))
+  on('tool.call', () => ({ result: 'ok' }))
+  const ui = await play($, on)
+  await ui.input({ key: 'keys', text: ' ', kind: 'change' })
+  await ui.advance(100)
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await ($.classic as any).PermissionRequest({ tool_name: 'Bash', tool_input: {} })
+  await ui.input({ key: 'keys', text: 'f', kind: 'change' })
+  expect(await ui.find({ type: 'Text', text: /PAUSED/, in: 'game' })).toBeDefined()
+  // Held still: far longer than a run survives untouched, and it is not over.
+  await ui.advance(20000)
+  expect(await ui.find({ type: 'Text', text: /Rank:/, in: 'game' })).toBeUndefined()
+
+  // The prompt is answered and the tool runs: the pause lifts.
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await ui.input({ key: 'keys', text: 'f', kind: 'change' })
+  expect(await ui.find({ type: 'Text', text: /PAUSED/, in: 'game' })).toBeUndefined()
   await ui.unmount()
 })

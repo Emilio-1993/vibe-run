@@ -6,7 +6,14 @@ export type Feed = { feedSeq: number; feedTool: string; isFeedFailed: boolean }
 export type Scores = { best: number; last: number; rank: string }
 
 /** What the pane hands the game on every redraw. */
-export type GameProps = { isWorking: boolean; best: number; airRows: number } & Taps & Feed
+export type GameProps = {
+  isWorking: boolean
+  /** Claude is waiting on the person: the game holds still. */
+  isPaused: boolean
+  best: number
+  airRows: number
+} & Taps &
+  Feed
 
 /** What the game posts back when a run ends. */
 export type GameOver = {
@@ -25,6 +32,7 @@ declare module 'claude-code' {
       isOff: boolean
       isShown: boolean
       isRunning: boolean
+      isPaused: boolean
       overAt: number
       aliveAt: number
       taps: Taps
